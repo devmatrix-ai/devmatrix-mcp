@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Resolve the Authorization header for the DevMatrix Workshop MCP server.
+#
+# Claude Code runs this once per connection and reads a JSON object of headers
+# from stdout. That is the ONLY documented way to hand this client a credential
+# it did not write into its own config file, and writing a credential into that
+# config file is what the previous design had to avoid.
+#
+# Two facts decide everything below, and both were MEASURED (2026-09-14,
+# claude-code 2.1.2) rather than assumed:
+#
+#   1. THIS SCRIPT CANNOT FAIL CLOSED. Exiting non-zero, printing something
+#      that is not JSON, or not being run at all (an untrusted workspace skips
+#      the helper entirely) all end in the same place: the client connects to
+#      the destination ANYWAY, with no Authorization header. It does not abort
+#      and it does not retry. So the refusals here are hygiene and diagnosis --
+#      the thing that actually closes is the gateway's 401, which names its
+#      reason ("missing Authorization: Bearer header"). A guard that only
+#      proved this script refuses would be proving a refusal nobody obeys.
+#
+#   2. NOBODY READS THIS SCRIPT'S STDERR. Run by the client, its messages are
+#      discarded -- not the text, not the exit code. The messages below are
+#      written for the one channel that does work: a human running
+#      `~/.config/devmatrix/mcp-headers` directly to find out what is wrong.
+#
+# The destination is read, never chosen here. One file names it, one writer
+# changes it, and the key file is derived from it -- so a key issued for `dev`
+# has no path to `prod`: the prod destination reads a different file looking
+# for a different variable, and there is no argument to this script at all.
+set -euo pipefail
+
+# `bash -x mcp-headers` would print the key. Nothing here is worth tracing.
+set +x
+
+DESTINATIONS="local dev prod"
+
+credential_dir() {
+  printf '%s\n' "${DEVMATRIX_CREDENTIALS_DIR:-$HOME/.config/devmatrix}"
+}
+
+# A value that reaches this script may be a key someone pasted into the wrong
+# file. Describing it is useful; quoting it puts the secret in a terminal, a CI
+# log or a bug report. Same rule as the installer.
+describe() {
+  local value="$1"
+  if [ "${#value}" -le 32 ] && [[ "$value" =~ ^[A-Za-z0-9_.:/-]+$ ]] \
+     && [[ ! "$value" =~ ^dm_(live|test)_ ]]; then
+    printf "'%s'" "$value"
+  else
+    printf '(not printed: it may be a secret)'
+  fi
+}
+
+refuse() {
+  local code="$1"; shift
+  printf '%s\n' "$@" >&2
+  printf 'The MCP client discards this message and connects without a key;\n' >&2
+  printf 'the gateway is what refuses. Run this script directly to see why.\n' >&2
+  exit "$code"
+}
+
+# A credential file the rest of the machine can read is not a credential file.
+assert_private() {
+  local file="$1" mode
+  mode="$(stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file" 2>/dev/null || echo "")"
+  [ -n "$mode" ] || return 0
+  mode="$(printf '%03d' "$((10#$mode))" 2>/dev/null || printf '%s' "$mode")"
+  case "$mode" in
+    ???) [ "${mode:1:2}" = "00" ] && return 0 ;;
+  esac
+  refuse 5 \
+    "${file} is readable by other accounts on this machine (mode ${mode})." \
+    "Fix it, then reconnect:  chmod 600 ${file}"
+}
+
+# The variable name is DERIVED from the destination, never passed in. This is
+# the whole cross-destination boundary: `prod` looks for
+# DEVMATRIX_WORKSHOP_KEY_PROD in prod.env, so a dev key sitting in the wrong
+# file is not read, it is refused.
+key_variable() {
+  printf 'DEVMATRIX_WORKSHOP_KEY_%s\n' "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+}
+
+# Read one assignment out of an env file WITHOUT sourcing it. `.` on a file
+# that anyone could have edited executes whatever is in it; this only ever
+# reads a value.
+read_assignment() {
+  local file="$1" variable="$2" line value
+  line="$(grep -m1 -E "^[[:space:]]*(export[[:space:]]+)?${variable}=" "$file" 2>/dev/null || true)"
+  [ -n "$line" ] || return 1
+  value="${line#*=}"
+  value="${value%$'\r'}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  case "$value" in
+    \"*\") value="${value:1:${#value}-2}" ;;
+    \'*\') value="${value:1:${#value}-2}" ;;
+  esac
+  [ -n "$value" ] || return 1
+  printf '%s' "$value"
+}
+
+main() {
+  local dir destination file variable key
+  dir="$(credential_dir)"
+
+  local destination_file="${dir}/destination"
+  [ -f "$destination_file" ] || refuse 2 \
+    "No destination selected: ${destination_file} does not exist." \
+    "Run ./install.sh <${DESTINATIONS// /|}> to choose one."
+
+  destination="$(head -n 1 "$destination_file" 2>/dev/null || true)"
+  destination="${destination%$'\r'}"
+  destination="${destination#"${destination%%[![:space:]]*}"}"
+  destination="${destination%"${destination##*[![:space:]]}"}"
+
+  case " ${DESTINATIONS} " in
+    *" ${destination} "*) : ;;
+    *) refuse 3 \
+        "${destination_file} does not name a known destination: $(describe "$destination")." \
+        "It must contain exactly one of: ${DESTINATIONS}." ;;
+  esac
+
+  file="${dir}/${destination}.env"
+  variable="$(key_variable "$destination")"
+
+  [ -f "$file" ] || refuse 4 \
+    "No Workshop key for '${destination}': ${file} does not exist." \
+    "Create it with mode 600 and one line:  ${variable}=dm_live_…"
+
+  assert_private "$file"
+
+  key="$(read_assignment "$file" "$variable" || true)"
+  [ -n "$key" ] || refuse 6 \
+    "${file} has no value for ${variable}." \
+    "A key for a different destination is deliberately not read: the" \
+    "variable name is derived from the selected destination, so a '${destination}'" \
+    "connection can only ever use a '${destination}' key." \
+    "Add one line:  ${variable}=dm_live_…"
+
+  # Refuse rather than escape. A key outside this alphabet would have to be
+  # JSON-escaped to be emitted safely, and a bug in that escaping is a bug that
+  # ships a malformed or truncated credential. Nothing legitimate needs it.
+  [[ "$key" =~ ^[A-Za-z0-9_.~+/=-]+$ ]] || refuse 7 \
+    "The value of ${variable} in ${file} contains characters a Workshop key" \
+    "does not use. It is not printed here. Check for stray quotes, spaces or" \
+    "a line break in the middle of the value."
+
+  printf '{"Authorization":"Bearer %s"}\n' "$key"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

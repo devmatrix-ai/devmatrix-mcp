@@ -36,21 +36,27 @@ while IFS= read -r f; do
 done <<< "$TRACKED"
 check "ningún archivo de configuración lleva una cadena con forma de clave" "$hits" "0"
 
-# 2. The example a user copies into a project holds a variable reference.
-auth="$(python3 -c 'import json;print(json.load(open(".mcp.json.example"))["mcpServers"]["DevMatrix"]["headers"]["Authorization"])')"
-check "el ejemplo de .mcp.json referencia una variable" "$auth" 'Bearer ${DEVMATRIX_WORKSHOP_KEY_DEV}'
+# 2. The example a user copies into a project names a SCRIPT, never a key and
+#    never a variable that holds one. Measured 2026-09-14: `${VAR}` expands
+#    inside `headersHelper`, so the example can stay portable and committable.
+helper="$(python3 -c 'import json;print(json.load(open(".mcp.json.example"))["mcpServers"]["DevMatrix"].get("headersHelper",""))')"
+check "el ejemplo de .mcp.json nombra el helper" "$helper" '${HOME}/.config/devmatrix/mcp-headers'
 
-# 3. The variable the example names is scoped to ONE destination, and it is the
-#    destination the example points at. A project file naming a generic key
-#    variable is the reuse this milestone exists to stop.
-url="$(python3 -c 'import json;print(json.load(open(".mcp.json.example"))["mcpServers"]["DevMatrix"]["url"])')"
-case "$url" in
-  *mcp-dev.devmatrix.dev*) want="DEVMATRIX_WORKSHOP_KEY_DEV" ;;
-  *mcp.devmatrix.dev*)     want="DEVMATRIX_WORKSHOP_KEY_PROD" ;;
-  *localhost*)             want="DEVMATRIX_WORKSHOP_KEY_LOCAL" ;;
-  *)                       want="<destino desconocido: $url>" ;;
-esac
-check "la variable del ejemplo corresponde al gateway del ejemplo" "$auth" "Bearer \${${want}}"
+# 3. And it carries no Authorization header of any kind. Two producers of the
+#    same header would be two authorities over one credential: measured the
+#    same day, a `${VAR}` header expands in a workspace where the helper is
+#    NOT run, so leaving both in place is a path for a stale variable to reach
+#    a destination the selected one is not.
+hdrs="$(python3 -c 'import json;print(json.dumps(json.load(open(".mcp.json.example"))["mcpServers"]["DevMatrix"].get("headers","")))')"
+check "y no lleva ningún header de autorización" "$hdrs" '""'
+
+# 3b. The helper the example names is the one this repository ships.
+if [ -x "./mcp-headers" ]; then
+  pass "el helper que nombra el ejemplo existe en el repo y es ejecutable"
+else
+  fail "el helper que nombra el ejemplo existe en el repo y es ejecutable" \
+    "./mcp-headers no existe o no es ejecutable"
+fi
 
 # 4. The plugin reads its key from a slot named for the destination it connects
 #    to, and from no other slot.
@@ -128,12 +134,26 @@ else
   pass "el README no promete un llavero cifrado en toda plataforma"
 fi
 
-# 11. The manual registration it shows must be the one that holds no secret:
-#     single-quoted, so the shell does not expand the reference on the way in.
-if grep -qF -- "--header 'Authorization: Bearer \${DEVMATRIX_WORKSHOP_KEY_DEV}'" README.md; then
-  pass "el registro manual del README usa comillas simples y una variable"
+# 11. The manual registration it documents must be the one that holds no
+#     secret. It is no longer a command line -- `claude mcp add` has no flag for
+#     a headers helper -- so the subject is the JSON block the README shows, and
+#     what it must NOT contain is any Authorization header at all.
+if grep -qF -- '"headersHelper": "/home/you/.config/devmatrix/mcp-headers"' README.md; then
+  pass "el registro manual del README nombra el helper"
 else
-  fail "el registro manual del README usa comillas simples y una variable"
+  fail "el registro manual del README nombra el helper"
+fi
+if grep -qF -- 'Authorization: Bearer ${DEVMATRIX_WORKSHOP_KEY' README.md; then
+  fail "y el README ya no documenta un header de autorización con variable" \
+    "sobrevive la forma vieja: dos autoridades sobre una credencial"
+else
+  pass "y el README ya no documenta un header de autorización con variable"
+fi
+if grep -qF -- 'set -a; . ~/.config/devmatrix' README.md; then
+  fail "y el README ya no pide exportar la clave al entorno" \
+    "el helper la lee del archivo; exportarla la deja en el entorno de todo hijo"
+else
+  pass "y el README ya no pide exportar la clave al entorno"
 fi
 
 echo

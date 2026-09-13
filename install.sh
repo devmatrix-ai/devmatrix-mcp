@@ -10,11 +10,21 @@
 #   secret was written into Claude Code's config file and appeared a second
 #   time in `ps`. A key that reaches an argument list has already leaked.
 #
-#   So the registration written here carries a VARIABLE REFERENCE, not a
-#   secret: `Authorization: Bearer ${DEVMATRIX_WORKSHOP_KEY_DEV}`. Claude Code
-#   expands it from the environment when it reads the config. Nothing this
-#   script writes is worth stealing, and the key lives in one file outside
-#   every workspace, readable only by you.
+#   So the registration written here carries NO credential material at all --
+#   not the key, not even the name of a variable that holds it. It names a
+#   script: `mcp-headers`, installed next to your credentials, which the client
+#   runs at connection time to resolve the key for whichever destination is
+#   currently selected. Nothing this script writes is worth stealing, and the
+#   key lives in one file outside every workspace, readable only by you.
+#
+#   Switching destinations is then one file, not a re-registration: the helper
+#   reads `~/.config/devmatrix/destination` every time it connects.
+#
+#   MEASURED 2026-09-14, and worth knowing before you rely on it: if the helper
+#   fails -- or is skipped, which is what happens in a workspace whose trust
+#   dialog you have not accepted -- Claude Code connects to the destination
+#   ANYWAY, with no Authorization header. It does not abort and it does not
+#   retry. The gateway's 401 is what refuses; this script cannot.
 #
 # Prereqs:
 #   - Claude Code installed (https://claude.com/claude-code)
@@ -67,20 +77,90 @@ credential_file() {
   printf '%s/%s.env\n' "$(credential_dir)" "$1"
 }
 
-# The exact registration command. It is built here, as a value, so a test can
-# read what would be run without running it.
+# Where Claude Code keeps its USER-scope registration: one entry, valid in
+# every workspace. Measured 2026-09-14: a `headersHelper` works at this scope,
+# so the destination can be switched by editing one file instead of
+# re-registering per project.
+user_config() {
+  printf '%s/.claude.json\n' "${CLAUDE_CONFIG_DIR:-$HOME}"
+}
+
+# The helper is COPIED next to the credentials, not referenced where it sits.
+# A checkout can be moved or deleted; the credential directory is the one place
+# this design already requires to be stable and private.
+helper_destination() {
+  printf '%s/mcp-headers\n' "$(credential_dir)"
+}
+
+# The registration this script writes, as a value, so a test can read what
+# would be written without writing it.
 #
-# The header is SINGLE-QUOTED in the emitted form and built with an escaped
-# `${` here: what reaches `claude mcp add` is the eleven characters of the
-# variable reference, never the key. If this ever expands locally, the config
-# file gains a plaintext secret and this script gains a reason to have read
-# one.
-mcp_add_argv() {
-  local destination="$1" url variable
+# It is written as JSON rather than built as a `claude mcp add` command line
+# because that command HAS NO FLAG for a headers helper -- measured 2026-09-14,
+# `claude mcp add --help` does not mention one -- and because the config file
+# is the artifact the client actually reads.
+#
+# Nothing in here is a secret, by construction: it names a script, and the
+# script reads the key at connection time. The key never enters this file, this
+# process, or this terminal.
+registration_json() {
+  local destination="$1" url
   url="$(destination_url "$destination")" || return 1
-  variable="$(key_variable "$destination")" || return 1
-  printf '%s\n' mcp add --transport http "$NAME" "$url" \
-    --header "Authorization: Bearer \${${variable}}"
+  printf '{"type":"http","url":"%s","headersHelper":"%s"}\n' \
+    "$url" "$(helper_destination)"
+}
+
+# One small edit to a large live file. Atomic (write elsewhere, rename over),
+# with a timestamped backup kept at the same private mode, and every other key
+# preserved untouched.
+write_registration() {
+  local config="$1" name="$2" destination="$3" entry
+  entry="$(registration_json "$destination")" || return 1
+  local runtime
+  if command -v python3 >/dev/null 2>&1; then runtime=python3
+  elif command -v node >/dev/null 2>&1; then runtime=node
+  else
+    echo "❌ Neither python3 nor node is available to update ${config}." >&2
+    echo "   Install either one, or add the entry by hand (README, 'Manual')." >&2
+    return 1
+  fi
+  if [ "$runtime" = python3 ]; then
+    python3 - "$config" "$name" "$entry" <<'PYEOF'
+import json, os, sys, tempfile, time
+config, name, entry = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+data = {}
+if os.path.exists(config):
+    with open(config) as fh:
+        data = json.load(fh)
+    backup = f"{config}.devmatrix-{time.strftime('%Y%m%d%H%M%S')}.bak"
+    with open(backup, "w") as fh:
+        json.dump(data, fh)
+    os.chmod(backup, 0o600)
+data.setdefault("mcpServers", {})[name] = entry
+directory = os.path.dirname(config) or "."
+fd, tmp = tempfile.mkstemp(dir=directory)
+with os.fdopen(fd, "w") as fh:
+    json.dump(data, fh, indent=2)
+os.chmod(tmp, 0o600)
+os.replace(tmp, config)
+PYEOF
+  else
+    node -e '
+const fs = require("fs"), os = require("os"), path = require("path");
+const [config, name, entry] = process.argv.slice(1);
+let data = {};
+if (fs.existsSync(config)) {
+  data = JSON.parse(fs.readFileSync(config, "utf8"));
+  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
+  const backup = `${config}.devmatrix-${stamp}.bak`;
+  fs.writeFileSync(backup, JSON.stringify(data), { mode: 0o600 });
+}
+(data.mcpServers ||= {})[name] = JSON.parse(entry);
+const tmp = path.join(path.dirname(config) || ".", `.devmatrix-${process.pid}.tmp`);
+fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+fs.renameSync(tmp, config);
+' "$config" "$name" "$entry"
+  fi
 }
 
 # A credential file the rest of the machine can read is not a credential file.
@@ -146,30 +226,60 @@ main() {
   file="$(credential_file "$destination")"
   assert_private "$file" || return 1
 
-  # Idempotent: drop any existing registration before re-adding, so switching
-  # destinations never errors on a duplicate name -- and never leaves the
-  # previous destination's entry behind.
+  # Idempotent: drop any existing registration before writing the new one, so
+  # switching destinations never leaves the previous destination's entry
+  # behind at another scope.
   if claude mcp list 2>/dev/null | grep -q "^${NAME}\b"; then
     echo "ℹ️  Replacing existing '${NAME}' MCP registration…"
     claude mcp remove "$NAME" >/dev/null 2>&1 || true
   fi
 
-  local argv=()
-  while IFS= read -r line; do argv+=("$line"); done < <(mcp_add_argv "$destination")
-  claude "${argv[@]}"
+  # The helper is what resolves the key at connection time. It is installed
+  # next to the credentials, mode 700: a script that reads a secret and is
+  # writable by someone else is a way to steal the secret.
+  local helper_source helper_target destination_file config
+  helper_source="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mcp-headers"
+  helper_target="$(helper_destination)"
+  if [ ! -f "$helper_source" ]; then
+    echo "❌ mcp-headers is missing next to install.sh; this checkout is incomplete." >&2
+    return 1
+  fi
+  mkdir -p "$(credential_dir)"
+  chmod 700 "$(credential_dir)" 2>/dev/null || true
+  cp "$helper_source" "$helper_target"
+  chmod 700 "$helper_target"
+
+  # ONE file names the destination, and the helper only ever reads it. Writing
+  # it here is a human act -- you typed the destination on the command line.
+  # Once the destination selector exists, the selector is what changes it, and
+  # it is still this one file.
+  destination_file="$(credential_dir)/destination"
+  printf '%s\n' "$destination" > "$destination_file"
+  chmod 600 "$destination_file"
+
+  config="$(user_config)"
+  write_registration "$config" "$NAME" "$destination" || return 1
 
   echo "✅ Registered DevMatrix Workshop MCP '${NAME}' at ${url}"
-  echo "   The registration holds \${${variable}}, not a key."
+  echo "   The registration names ${helper_target}, not a key."
+  echo "   Destination: ${destination_file}"
   echo
   if [ -e "$file" ]; then
     echo "   Key file: ${file}"
   else
     echo "   Put your ${destination} Workshop key in ${file}:"
-    echo "     mkdir -p $(credential_dir) && touch ${file} && chmod 600 ${file}"
+    echo "     touch ${file} && chmod 600 ${file}"
     echo "     # then add one line:  ${variable}=dm_live_…"
   fi
-  echo "   Load it before starting Claude Code:  set -a; . ${file}; set +a"
+  echo "   Nothing to export and nothing to source: the helper reads that file"
+  echo "   when Claude Code connects."
   echo
+  # A measured failure mode, said out loud rather than discovered later.
+  echo "⚠️  In a workspace where you have NOT accepted the trust dialog, Claude"
+  echo "   Code does not run the helper at all and connects with no key; the"
+  echo "   gateway then answers 401. Accept the dialog once per workspace."
+  echo
+  echo "   Check the key resolves:  ${helper_target}"
   echo "   Verify:  claude mcp list"
   echo "   Tools:   list_platforms · list_specs · get_spec (.dmx) · list_wiki ·"
   echo "            get_wiki (.md) · validate_spec · save_spec · upload_wiki"

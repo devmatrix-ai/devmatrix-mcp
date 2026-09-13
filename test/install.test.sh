@@ -4,8 +4,9 @@
 # The subject is not "does the script run". It is: can a Workshop key reach a
 # place it must not reach -- an argument list, a config file, another
 # destination's registration? Every leg below drives the REAL `main` with a
-# recording `claude` first on PATH, so what is asserted is the exact argv the
-# real CLI would have received.
+# recording `claude` first on PATH and a HOME of its own, so what is asserted is
+# the artifact the script actually produces: the JSON entry it writes into the
+# user-scope config, plus the argv of every CLI call it still makes.
 #
 # No network, no real CLI, no real key: the fixture key is a literal that only
 # has to be recognisable in a recording.
@@ -59,17 +60,41 @@ run_install() {
 
 FIXTURE_KEY="dm_live_FIXTUREKEYNEVERINARGV"
 
+# The artifact this script now produces is a JSON entry in the user-scope
+# config, not a command line: `claude mcp add` has no flag for a headers
+# helper. So the subject of these legs is that file.
+CONFIG_OF() { printf '%s/.claude.json\n' "$SANDBOX/home"; }
+entry_field() {
+  python3 -c "
+import json,sys
+d=json.load(open(sys.argv[1]))
+e=d.get('mcpServers',{}).get('DevMatrix')
+print('' if e is None else e.get(sys.argv[2],''))
+" "$(CONFIG_OF)" "$1" 2>/dev/null
+}
+config_text() { cat "$(CONFIG_OF)" 2>/dev/null; }
+
+
 echo "install.sh — la credencial no llega a un argumento, a un archivo, ni a otro destino"
 
-# 1. The recorded argv carries a variable reference, and the key that IS in the
-#    environment does not appear anywhere in it.
+# 1. Nothing the installer writes is worth stealing: the config names a
+#    helper, and the key that IS in the environment reaches neither the
+#    config, nor the CLI argv, nor the terminal.
 sandbox
 run_install dev
 check "el registro se emite con rc 0" "$RC" "0"
-if grep -qF 'Authorization: Bearer ${DEVMATRIX_WORKSHOP_KEY_DEV}' "$RECORD"; then
-  pass "el header grabado es una referencia a variable, sin expandir"
+# The registration used to carry a variable reference; it now carries no
+# credential material of any kind, not even a variable name. It names a script.
+if [ -n "$(entry_field headersHelper)" ] && [ -z "$(entry_field headers)" ]; then
+  pass "el registro nombra un helper y no lleva header de autorización alguno"
 else
-  fail "el header grabado es una referencia a variable, sin expandir" "$(tr '\n' '|' < "$RECORD")"
+  fail "el registro nombra un helper y no lleva header de autorización alguno" \
+    "helper='$(entry_field headersHelper)' headers='$(entry_field headers)'"
+fi
+if grep -qF "$FIXTURE_KEY" "$(CONFIG_OF)"; then
+  fail "la clave del entorno NO aparece en el config escrito" "apareció en $(CONFIG_OF)"
+else
+  pass "la clave del entorno NO aparece en el config escrito"
 fi
 if grep -qF "$FIXTURE_KEY" "$RECORD"; then
   fail "la clave del entorno NO aparece en el argv grabado" "apareció en $RECORD"
@@ -83,22 +108,44 @@ else
 fi
 teardown
 
-# 2. One variable per destination: prod does not read dev's.
-for pair in "local:DEVMATRIX_WORKSHOP_KEY_LOCAL" "dev:DEVMATRIX_WORKSHOP_KEY_DEV" "prod:DEVMATRIX_WORKSHOP_KEY_PROD"; do
-  dest="${pair%%:*}"; want="${pair##*:}"
+# 2. One destination per registration, and the key variable is nowhere in it.
+#    The registration used to carry ${DEVMATRIX_WORKSHOP_KEY_<DEST>} verbatim.
+#    It no longer carries any variable at all: it names the helper, and the
+#    helper DERIVES the variable from the destination file. That is a stronger
+#    boundary, so this asserts the stronger thing -- the written config cannot
+#    name a second destination even by accident, because it names none.
+for pair in "local:http://localhost:8090/mcp" \
+            "dev:https://mcp-dev.devmatrix.dev/mcp" \
+            "prod:https://mcp.devmatrix.dev/mcp"; do
+  dest="${pair%%:*}"; want_url="${pair#*:}"
   sandbox
   run_install "$dest"
-  if grep -qF "Authorization: Bearer \${${want}}" "$RECORD"; then
-    pass "$dest lee ${want}"
+  check "$dest registra su propia URL" "$(entry_field url)" "$want_url"
+  check "$dest deja el destino escrito en un solo archivo" \
+    "$(cat "$SANDBOX/creds/destination" 2>/dev/null)" "$dest"
+  check "$dest apunta el helper al lado de las credenciales" \
+    "$(entry_field headersHelper)" "$SANDBOX/creds/mcp-headers"
+  if [ -x "$SANDBOX/creds/mcp-headers" ]; then
+    pass "  y el helper quedó instalado y ejecutable"
   else
-    fail "$dest lee ${want}" "$(tr '\n' '|' < "$RECORD")"
+    fail "  y el helper quedó instalado y ejecutable" "no existe o no es ejecutable"
   fi
+  check "  con modo 700, no legible por otros" \
+    "$(stat -c '%a' "$SANDBOX/creds/mcp-headers" 2>/dev/null)" "700"
+
   others=0
-  for v in DEVMATRIX_WORKSHOP_KEY_LOCAL DEVMATRIX_WORKSHOP_KEY_DEV DEVMATRIX_WORKSHOP_KEY_PROD; do
-    [ "$v" = "$want" ] && continue
-    grep -qF "\${${v}}" "$RECORD" && others=$((others + 1))
+  for other in "http://localhost:8090/mcp" "https://mcp-dev.devmatrix.dev/mcp" \
+               "https://mcp.devmatrix.dev/mcp"; do
+    [ "$other" = "$want_url" ] && continue
+    config_text | grep -qF "$other" && others=$((others + 1))
   done
-  check "$dest no lee la variable de ningún otro destino" "$others" "0"
+  check "$dest no deja rastro de ningún otro destino en el config" "$others" "0"
+
+  variables=0
+  for v in DEVMATRIX_WORKSHOP_KEY_LOCAL DEVMATRIX_WORKSHOP_KEY_DEV DEVMATRIX_WORKSHOP_KEY_PROD; do
+    config_text | grep -qF "$v" && variables=$((variables + 1))
+  done
+  check "$dest no escribe NINGUNA variable de clave en el config" "$variables" "0"
   teardown
 done
 
@@ -159,16 +206,43 @@ else
 fi
 teardown
 
-# 9. Switching destination removes the previous registration first, so the old
-#    destination's entry is never left behind next to the new one.
+# 9. Switching destination leaves NOTHING of the previous one. The old leg
+#    asserted an ordering between two CLI calls; there is only one writer now,
+#    so the property worth asserting is the outcome: one entry, the new
+#    destination, and no trace of the old URL anywhere in the file.
 sandbox
+run_install dev
+check "primer alta: dev" "$(entry_field url)" "https://mcp-dev.devmatrix.dev/mcp"
 MCP_LIST="DevMatrix: https://mcp-dev.devmatrix.dev/mcp"
 run_install prod
 unset MCP_LIST
-if grep -qF 'remove' "$RECORD"; then pass "al cambiar de destino se remueve el registro anterior"; else fail "al cambiar de destino se remueve el registro anterior" "$(tr '\n' '|' < "$RECORD")"; fi
-removed_before_added=1
-awk '/^== mcp$/{n++} /^remove$/{if(r==0) r=n} /^add$/{if(a==0) a=n} END{exit !(r>0 && a>0 && r<a)}' "$RECORD" || removed_before_added=0
-check "  y la remoción ocurre ANTES del alta" "$removed_before_added" "1"
+if grep -qF 'remove' "$RECORD"; then
+  pass "al cambiar de destino se remueve el registro anterior"
+else
+  fail "al cambiar de destino se remueve el registro anterior" "$(tr '\n' '|' < "$RECORD")"
+fi
+check "  y el registro final apunta al destino nuevo" \
+  "$(entry_field url)" "https://mcp.devmatrix.dev/mcp"
+if config_text | grep -qF "mcp-dev.devmatrix.dev"; then
+  fail "  y no queda rastro del destino anterior en el config" "sobrevivió la URL de dev"
+else
+  pass "  y no queda rastro del destino anterior en el config"
+fi
+check "  y el archivo de destino dice el nuevo" \
+  "$(cat "$SANDBOX/creds/destination" 2>/dev/null)" "prod"
+check "  y sigue habiendo UNA sola entrada DevMatrix" \
+  "$(config_text | grep -c '"DevMatrix"')" "1"
+
+# 10. The registration the installer writes and the file the helper reads are
+#     the same two files, end to end: the helper resolves a key through exactly
+#     what install.sh just set up. Without this, both halves could be correct
+#     about different paths.
+printf 'DEVMATRIX_WORKSHOP_KEY_PROD=%s\n' "$FIXTURE_KEY" > "$SANDBOX/creds/prod.env"
+chmod 600 "$SANDBOX/creds/prod.env"
+resolved="$(DEVMATRIX_CREDENTIALS_DIR="$SANDBOX/creds" HOME="$SANDBOX/home" \
+  bash "$(entry_field headersHelper)" 2>/dev/null)"
+check "el helper que instaló resuelve la clave del destino que escribió" \
+  "$resolved" "{\"Authorization\":\"Bearer $FIXTURE_KEY\"}"
 teardown
 
 echo

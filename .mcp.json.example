@@ -3,9 +3,7 @@
     "DevMatrix": {
       "type": "http",
       "url": "https://mcp-dev.devmatrix.dev/mcp",
-      "headers": {
-        "Authorization": "Bearer ${DEVMATRIX_WORKSHOP_KEY_DEV}"
-      }
+      "headersHelper": "${HOME}/.config/devmatrix/mcp-headers"
     }
   }
 }
