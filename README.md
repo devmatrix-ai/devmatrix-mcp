@@ -32,37 +32,51 @@ In the DevMatrix Workshop: **Settings → API Keys → New Workshop key**.
 
 ## 2. Connect Claude Code
 
-### Recommended — install as a plugin (key stays in your OS keychain)
+### Recommended — install as a plugin
 
 ```bash
 /plugin marketplace add devmatrix-ai/devmatrix-mcp
 /plugin install devmatrix@devmatrix
 ```
 
-Claude Code prompts for your Workshop key once, stores it **encrypted in your OS
-keychain** (never in plaintext), and the MCP server connects automatically. This
-is the most secure option — the key never lands in a config file.
+Claude Code prompts for your Workshop key once and holds it in your credentials
+store: the macOS Keychain where that is available, otherwise a file in your home
+directory. Either way it stays out of `settings.json`, out of your projects and
+out of any repository.
 
 To update later: `/plugin marketplace update devmatrix` · to remove:
 `/plugin uninstall devmatrix@devmatrix`.
 
-### Alternatives (key stored in your Claude Code config in plaintext)
+### Alternative — register it yourself
 
-**One-liner:**
+**Nothing here ever takes your key as an argument.** An argument goes into your
+shell history and, while the command runs, into `ps` for every other account on
+the machine. So the registration carries a *variable reference* and the key
+lives in one file, outside every project, readable only by you.
 
 ```bash
-./install.sh dm_live_your_key_here
+mkdir -p ~/.config/devmatrix
+touch ~/.config/devmatrix/dev.env && chmod 600 ~/.config/devmatrix/dev.env
+# put one line in it:  DEVMATRIX_WORKSHOP_KEY_DEV=dm_live_…
+
+./install.sh dev            # local | dev | prod
+set -a; . ~/.config/devmatrix/dev.env; set +a   # before starting Claude Code
 ```
 
-**Or manually** (Claude Code's native HTTP MCP transport):
+`install.sh` takes a *destination*, not a URL: each destination has one gateway
+and one key variable, so a key issued for QA cannot be sent to production.
+
+**Or manually** (Claude Code's native HTTP MCP transport) — note the single
+quotes, which are what keep the shell from expanding the reference:
 
 ```bash
 claude mcp add --transport http DevMatrix https://mcp-dev.devmatrix.dev/mcp \
-  --header "Authorization: Bearer dm_live_your_key_here"
+  --header 'Authorization: Bearer ${DEVMATRIX_WORKSHOP_KEY_DEV}'
 ```
 
 **Or per-project** via `.mcp.json` (see [`.mcp.json.example`](./.mcp.json.example)):
-copy it into your project root and replace the placeholder key.
+copy it into your project root as-is. It names the variable, so the file is safe
+to commit — **do not** replace the reference with the key itself.
 
 Verify:
 
@@ -100,10 +114,17 @@ Once connected, ask Claude Code things like:
 
 ## Security
 
-- **Your key, your machine.** With the plugin, the key is stored **encrypted in
-  your OS keychain** (never in plaintext); with the manual modes it lives in your
-  Claude Code config. Either way it travels only as an `Authorization` header over
-  HTTPS — never placed in a browser, never exposed to page JS. Prefer the plugin.
+- **Your key, your machine.** With the plugin it rests in your credentials store
+  (macOS Keychain where available, otherwise a file in your home directory). With
+  the manual modes it rests in one file outside your projects, at mode `600`, and
+  what goes into Claude Code's config is a *reference to a variable*, not the key.
+  Either way it travels only as an `Authorization` header over HTTPS — never
+  placed in a browser, never exposed to page JS.
+- **One key, one destination.** A key authorises the gateway that issued it and
+  no other. Selecting a destination is not authorisation for it, and nothing here
+  will carry a credential across: each destination reads its own variable
+  (`DEVMATRIX_WORKSHOP_KEY_LOCAL` / `_DEV` / `_PROD`), and there is no argument
+  that makes one destination read another's.
 - **Ultra-scoped.** A leaked key reaches only its granted platform(s) and only
   Workshop read/(write) — never destructive or account-wide actions.
 - **Backend is the single authority.** The gateway holds no business logic; the
@@ -120,8 +141,16 @@ Once connected, ask Claude Code things like:
 | Local stack | `http://localhost:8090/mcp` |
 
 ```bash
-./install.sh dm_live_your_key_here https://mcp-dev.devmatrix.dev/mcp   # pick env
+./install.sh dev     # local | dev | prod — the gateway is not an argument
 ```
+
+Each destination has its own key file and its own variable:
+
+| Destination | Key file | Variable |
+|---|---|---|
+| `local` | `~/.config/devmatrix/local.env` | `DEVMATRIX_WORKSHOP_KEY_LOCAL` |
+| `dev` | `~/.config/devmatrix/dev.env` | `DEVMATRIX_WORKSHOP_KEY_DEV` |
+| `prod` | `~/.config/devmatrix/prod.env` | `DEVMATRIX_WORKSHOP_KEY_PROD` |
 
 ## Troubleshooting
 
@@ -132,6 +161,11 @@ Once connected, ask Claude Code things like:
 - **404 / "not found" on a platform you expected** — that platform is not in
   the key's scope. Add it to the key's scope in the Workshop UI (or create a
   new key) and reconnect.
+- **401 right after connecting** — the key variable is not in Claude Code's
+  environment. Load the key file in the shell you start Claude Code from:
+  `set -a; . ~/.config/devmatrix/<destination>.env; set +a`.
+- **`install.sh` refuses with a `chmod 600` hint** — the key file is readable by
+  other accounts on the machine. Run the command it prints and re-run.
 - **Remove the connection:** `claude mcp remove DevMatrix`.
 
 ---
