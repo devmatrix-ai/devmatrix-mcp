@@ -245,6 +245,25 @@ check "el helper que instaló resuelve la clave del destino que escribió" \
   "$resolved" "{\"Authorization\":\"Bearer $FIXTURE_KEY\"}"
 teardown
 
+# --- El conjunto cerrado tiene DOS declaraciones, y nadie las ataba ----------
+#
+# `mcp-headers` decide qué destino acepta con DESTINATIONS; `install.sh` decide
+# cuál ofrece con destinations(). Son dos copias del mismo conjunto cerrado, en
+# dos archivos, sin nada en el medio: si el instalador acepta una palabra que el
+# helper no conoce, la escribe igual y el helper después refusa con rc 3 — un
+# destino elegido por el usuario que no sirve para nada, descubierto al conectar.
+#
+# Se comparan por CONJUNTO DE NOMBRES, no por conteo: dos listas de largo 3
+# pueden diferir en una palabra y restar da cero.
+helper_set="$(grep -m1 -E '^DESTINATIONS="[^"]*"$' "$ROOT/mcp-headers" \
+  | sed 's/^DESTINATIONS="//; s/"$//' | tr ' ' '\n' | grep -v '^$' | sort | tr '\n' ' ')"
+install_set="$(bash -c 'source "$1" >/dev/null 2>&1 || true; destinations' _ "$ROOT/install.sh" 2>/dev/null \
+  | tr ' ' '\n' | grep -v '^$' | sort | tr '\n' ' ')"
+check "el helper declara un conjunto de destinos no vacío" \
+  "$([ -n "${helper_set// /}" ] && echo si || echo no)" "si"
+check "install.sh ofrece exactamente los destinos que el helper acepta" \
+  "$install_set" "$helper_set"
+
 echo
 echo "  pass ${PASS}  ·  fail ${FAIL}"
 [ "$FAIL" -eq 0 ]
