@@ -1,19 +1,19 @@
 {
   "name": "devmatrix",
-  "description": "DevMatrix \u2014 connect your own Claude Code to the DevMatrix Workshop",
+  "description": "DevMatrix \u2014 connect your own Claude Code to DevMatrix",
   "owner": {
-    "name": "Ariel Ghysels",
-    "email": "aeghysels@devmatrix.dev"
+    "name": "DevMatrix Inc.",
+    "email": "engineering@devmatrix.dev"
   },
   "plugins": [
     {
       "name": "devmatrix",
       "source": "./devmatrix",
-      "description": "DevMatrix \u2014 read/write specs (.dmx) and platform wikis (.md) from your own Claude Code. One key, one destination: this plugin connects to the DevMatrix QA gateway (mcp-dev) and reads a key issued for it.",
-      "version": "1.1.0",
+      "description": "DevMatrix \u2014 author, validate and compile DMX specs and platform wikis from your own Claude Code. Connects to the DevMatrix gateway (mcp.devmatrix.dev) and signs you in with OAuth in your browser; no key is stored.",
+      "version": "1.2.0",
       "author": {
-        "name": "Ariel Ghysels",
-        "email": "aeghysels@devmatrix.dev"
+        "name": "DevMatrix Inc.",
+        "email": "engineering@devmatrix.dev"
       },
       "homepage": "https://github.com/devmatrix-ai/devmatrix-mcp",
       "repository": "https://github.com/devmatrix-ai/devmatrix-mcp",

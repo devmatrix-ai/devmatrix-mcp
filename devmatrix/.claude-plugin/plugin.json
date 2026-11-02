@@ -1,28 +1,16 @@
 {
   "name": "devmatrix",
-  "description": "DevMatrix \u2014 read/write specs (.dmx) and platform wikis (.md) from your own Claude Code. One key, one destination: this plugin connects to the DevMatrix QA gateway (mcp-dev) and reads a key issued for it.",
-  "version": "1.1.0",
+  "description": "DevMatrix \u2014 author, validate and compile DMX specs and platform wikis from your own Claude Code. Connects to the DevMatrix gateway (mcp.devmatrix.dev) and signs you in with OAuth in your browser; no key is stored.",
+  "version": "1.2.0",
   "author": {
-    "name": "Ariel Ghysels",
-    "email": "aeghysels@devmatrix.dev"
+    "name": "DevMatrix Inc.",
+    "email": "engineering@devmatrix.dev"
   },
   "homepage": "https://github.com/devmatrix-ai/devmatrix-mcp",
-  "userConfig": {
-    "api_key_dev": {
-      "type": "string",
-      "title": "DevMatrix Workshop API key for the QA gateway (mcp-dev)",
-      "description": "A Workshop key issued BY mcp-dev.devmatrix.dev, which is the only gateway this plugin connects to. Create it in that Workshop under Settings -> API Keys (Workshop key, pick platform(s) + read/write); it is platform-scoped and Workshop-only. Do not paste a key issued for another destination: a key authorises one destination, and sending it elsewhere hands your credential to a service it was never meant for. Marked sensitive, so Claude Code keeps it out of settings.json and holds it in your credentials store -- the macOS Keychain where that is available, otherwise a file in your home directory. Either way it never enters a project file or this repository.",
-      "sensitive": true,
-      "required": true
-    }
-  },
   "mcpServers": {
     "DevMatrix": {
       "type": "http",
-      "url": "https://mcp-dev.devmatrix.dev/mcp",
-      "headers": {
-        "Authorization": "Bearer ${user_config.api_key_dev}"
-      }
+      "url": "https://mcp.devmatrix.dev/mcp"
     }
   }
 }

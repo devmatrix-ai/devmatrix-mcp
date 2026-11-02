@@ -2,8 +2,7 @@
   "mcpServers": {
     "DevMatrix": {
       "type": "http",
-      "url": "https://mcp-dev.devmatrix.dev/mcp",
-      "headersHelper": "${HOME}/.config/devmatrix/mcp-headers"
+      "url": "https://mcp.devmatrix.dev/mcp"
     }
   }
 }

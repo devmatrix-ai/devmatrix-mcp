@@ -1,0 +1,64 @@
+DevMatrix Connector for Claude Code — License
+
+© 2026 DevMatrix Inc. All rights reserved.
+
+1. Ownership
+
+This repository and its contents (the "Connector") are the exclusive property
+of DevMatrix Inc., a Florida profit corporation (Document Number P26000034632),
+with its principal address at 759 SW Federal Highway, Suite 304, Stuart,
+FL 34994, USA (the "Licensor"), and are protected by copyright law. The
+DevMatrix name, logo, lattice mark and the DMX specification language are
+trademarks and intellectual property of the Licensor.
+
+2. License grant
+
+The Licensor grants you a personal, non-exclusive, non-transferable, revocable
+license to install and use the Connector solely to connect your own MCP client
+to DevMatrix services to which you have been granted authorized access.
+
+3. Restrictions
+
+You may not, without the prior written permission of the Licensor:
+  - copy, modify, merge, publish, distribute, sublicense or sell copies of the
+    Connector, except copying a configuration file from it into your own
+    projects as its documentation describes;
+  - use the Connector, or any part of it, to connect to a service other than
+    DevMatrix;
+  - remove or alter any proprietary or copyright notice or the DevMatrix
+    branding.
+
+4. Privacy and data
+
+The Connector registers the DevMatrix MCP gateway in your MCP client and holds
+no credential. Data you exchange with DevMatrix through your client is
+governed by the DevMatrix privacy policy at https://devmatrix.dev/privacy.
+
+5. Termination
+
+This license ends automatically if you breach it, or if your authorized access
+to DevMatrix services ends. On termination you must remove the Connector and
+the registrations it created.
+
+6. Export control
+
+You must comply with all export and sanctions laws that apply to your use of
+the Connector.
+
+7. Disclaimer of warranty and limitation of liability
+
+THE CONNECTOR IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+LICENSOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE CONNECTOR OR THE USE OR OTHER DEALINGS IN THE CONNECTOR.
+
+8. Governing law
+
+This License is governed by the laws of the State of Florida, USA, without
+regard to its conflict-of-laws rules. The state courts located in Martin
+County, Florida, and the United States District Court for the Southern
+District of Florida have exclusive jurisdiction over any dispute arising out
+of or relating to this License or the Connector, and you consent to the
+personal jurisdiction of those courts.
