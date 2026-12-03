@@ -211,7 +211,7 @@ in the Workshop under **Settings → MCP Connections → "Allow this connection 
 start compilations"**. Without it, `start_compilation` is refused by name and
 nothing starts. A compilation started here runs with the same checks as the
 Compile button, with its tests, in the mode the spec declares, and counts
-against your organization's compile quota. Every start, and every refused
+against your workspace's compile quota. Every start, and every refused
 attempt, is recorded with the client and the model that asked.
 
 **Publishing an attestation shows you first.** `preview_publication` returns
@@ -250,7 +250,7 @@ cannot be withdrawn.
 - **401 right after connecting, no browser window** — run `/mcp`, choose
   DevMatrix and **Authenticate**.
 - **404 / "not found" on a platform you expected** — your account cannot reach
-  that platform. Ask an owner of its organization for access.
+  that platform. Ask an owner of its workspace for access.
 - **Remove the connection:** `claude mcp remove DevMatrix`.
 
 ## License
